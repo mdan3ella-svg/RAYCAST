@@ -1,0 +1,1127 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>RAYCAST | Smart UV | Vertex PBR Painter</title>
+    
+    <!-- Core Three.js -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+    
+    <!-- Loaders & Dependencies -->
+    <script src="https://cdn.jsdelivr.net/npm/fflate@0.8.0/umd/index.min.js"></script> <!-- Required for FBX -->
+    <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/loaders/FBXLoader.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/loaders/OBJLoader.js"></script>
+
+    <!-- Fonts & Icons -->
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;700&display=swap" rel="stylesheet">
+    <script src="https://unpkg.com/@phosphor-icons/web"></script>
+
+    <style>
+        :root {
+            /* Modern Dark Theme Palette */
+            --bg-app: #121212;
+            --bg-panel: #1E1E1E;
+            --bg-input: #2C2C2C;
+            --border: #333333;
+            --text-main: #E0E0E0;
+            --text-muted: #858585;
+            
+            --accent: #3B82F6; /* Tech Blue */
+            --accent-hover: #2563EB;
+            --danger: #EF4444;
+            --success: #10B981;
+
+            --radius: 6px;
+            --space-sm: 8px;
+            --space-md: 16px;
+        }
+
+        * { box-sizing: border-box; outline: none; user-select: none; }
+
+        body {
+            margin: 0;
+            background-color: var(--bg-app);
+            color: var(--text-main);
+            font-family: 'Inter', sans-serif;
+            height: 100vh;
+            display: flex;
+            flex-direction: column;
+            overflow: hidden;
+        }
+
+        /* --- TOP BAR --- */
+        #topbar {
+            height: 48px;
+            background-color: var(--bg-panel);
+            border-bottom: 1px solid var(--border);
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            padding: 0 var(--space-md);
+            flex-shrink: 0;
+        }
+
+        .logo {
+            font-family: 'JetBrains Mono', monospace;
+            font-weight: 700;
+            font-size: 14px;
+            letter-spacing: 1px;
+            color: var(--text-main);
+            display: flex;
+            align-items: center;
+            gap: 12px;
+        }
+        .logo span { color: var(--accent); }
+        .logo-mark {
+            width: 32px;
+            height: 4px;
+            background: linear-gradient(90deg, #FF3B30, #FF9500, #FFCC00, #4CD964, #5AC8FA, #007AFF, #5856D6, #FF2D55);
+            border-radius: 2px;
+        }
+
+        .top-center {
+            display: flex;
+            background: var(--bg-input);
+            padding: 2px;
+            border-radius: var(--radius);
+            gap: 2px;
+        }
+
+        .view-btn {
+            padding: 4px 16px;
+            font-size: 12px;
+            font-weight: 600;
+            color: var(--text-muted);
+            cursor: pointer;
+            border-radius: 4px;
+            background: transparent;
+            border: none;
+            transition: all 0.2s;
+        }
+        .view-btn.active {
+            background: var(--bg-panel);
+            color: var(--text-main);
+            box-shadow: 0 1px 2px rgba(0,0,0,0.2);
+        }
+        .view-btn:hover:not(.active) { color: var(--text-main); }
+
+        .top-actions { display: flex; gap: var(--space-sm); }
+
+        .btn-sm {
+            background: var(--bg-input);
+            border: 1px solid var(--border);
+            color: var(--text-main);
+            padding: 4px 12px;
+            border-radius: var(--radius);
+            font-size: 12px;
+            font-weight: 500;
+            cursor: pointer;
+            transition: all 0.2s;
+            display: flex;
+            align-items: center;
+            gap: 6px;
+        }
+        .btn-sm:hover { background: var(--border); border-color: var(--text-muted); }
+        .btn-primary { background: var(--accent); border-color: var(--accent); color: white; }
+        .btn-primary:hover { background: var(--accent-hover); }
+
+        /* --- MAIN LAYOUT --- */
+        #workspace {
+            display: flex;
+            flex: 1;
+            overflow: hidden;
+        }
+
+        /* --- CANVAS AREA --- */
+        #viewport {
+            flex: 1;
+            background-color: #0d0d0d;
+            background-image: radial-gradient(#222 1px, transparent 1px);
+            background-size: 20px 20px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            position: relative;
+            overflow: hidden;
+        }
+
+        canvas.pixel-canvas {
+            image-rendering: pixelated;
+            box-shadow: 0 0 30px rgba(0,0,0,0.5);
+            background: #fff;
+        }
+        
+        /* When 2D canvas is in sidebar preview mode */
+        #preview-container canvas.pixel-canvas {
+            width: 100% !important;
+            height: 100% !important;
+            object-fit: contain;
+            box-shadow: none;
+            background: #111;
+        }
+
+        #viewport-info {
+            position: absolute;
+            bottom: var(--space-md);
+            left: var(--space-md);
+            font-family: 'JetBrains Mono', monospace;
+            font-size: 11px;
+            color: var(--text-muted);
+            background: rgba(0,0,0,0.5);
+            padding: 4px 8px;
+            border-radius: 4px;
+            pointer-events: none;
+            z-index: 10;
+        }
+
+        /* --- SIDEBAR --- */
+        #sidebar {
+            width: 320px;
+            background-color: var(--bg-panel);
+            border-left: 1px solid var(--border);
+            display: flex;
+            flex-direction: column;
+            overflow-y: auto;
+            flex-shrink: 0;
+        }
+
+        .panel-section {
+            padding: var(--space-md);
+            border-bottom: 1px solid var(--border);
+        }
+
+        .section-header {
+            font-size: 11px;
+            text-transform: uppercase;
+            font-weight: 600;
+            color: var(--text-muted);
+            letter-spacing: 0.5px;
+            margin-bottom: var(--space-sm);
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+        }
+
+        /* Preview Container (Swap Target) */
+        #preview-container {
+            height: 240px;
+            background: #000;
+            border-radius: var(--radius);
+            position: relative;
+            overflow: hidden;
+            border: 1px solid var(--border);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+        }
+
+        #preview-overlay-ui {
+            position: absolute;
+            top: 0; left: 0; width: 100%; height: 100%;
+            pointer-events: none;
+            z-index: 5;
+        }
+        #preview-label {
+            position: absolute;
+            top: 8px; left: 8px;
+            font-size: 10px;
+            color: rgba(255,255,255,0.5);
+        }
+        #preview-tools {
+            position: absolute;
+            bottom: 8px; right: 8px;
+            pointer-events: auto;
+        }
+
+        /* Tool Grid */
+        .tool-grid {
+            display: grid;
+            grid-template-columns: repeat(4, 1fr);
+            gap: 4px;
+        }
+
+        .tool-btn {
+            aspect-ratio: 1;
+            background: var(--bg-input);
+            border: 1px solid transparent;
+            border-radius: var(--radius);
+            color: var(--text-muted);
+            font-size: 20px;
+            cursor: pointer;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            transition: all 0.1s;
+        }
+        .tool-btn:hover { color: var(--text-main); background: var(--border); }
+        .tool-btn.active { background: var(--accent); color: white; border-color: var(--accent-hover); }
+
+        /* Sliders */
+        .control-row {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            margin-bottom: 8px;
+            font-size: 12px;
+        }
+        .control-label { min-width: 60px; color: var(--text-muted); }
+        .control-val { min-width: 30px; text-align: right; font-family: 'JetBrains Mono', monospace; }
+
+        input[type="range"] {
+            flex: 1;
+            -webkit-appearance: none;
+            height: 4px;
+            background: var(--bg-input);
+            border-radius: 2px;
+        }
+        input[type="range"]::-webkit-slider-thumb {
+            -webkit-appearance: none;
+            width: 12px; height: 12px;
+            background: var(--text-main);
+            border-radius: 50%;
+            cursor: pointer;
+            border: 2px solid var(--bg-panel);
+        }
+        input[type="range"]:hover::-webkit-slider-thumb { background: var(--accent); }
+
+        /* Channel Tabs */
+        .channel-tabs {
+            display: flex;
+            background: var(--bg-input);
+            padding: 2px;
+            border-radius: var(--radius);
+            margin-bottom: var(--space-sm);
+        }
+        .channel-tab {
+            flex: 1;
+            text-align: center;
+            font-size: 11px;
+            padding: 6px;
+            cursor: pointer;
+            border-radius: 4px;
+            color: var(--text-muted);
+            font-weight: 500;
+        }
+        .channel-tab.active {
+            background: var(--bg-panel);
+            color: var(--text-main);
+            box-shadow: 0 1px 3px rgba(0,0,0,0.2);
+        }
+
+        /* Color Picker */
+        .color-wrapper {
+            display: flex;
+            gap: 8px;
+            align-items: center;
+            background: var(--bg-input);
+            padding: 4px;
+            border-radius: var(--radius);
+        }
+        input[type="color"] {
+            border: none;
+            width: 24px; height: 24px;
+            padding: 0;
+            background: none;
+            cursor: pointer;
+        }
+        .hex-code {
+            font-family: 'JetBrains Mono', monospace;
+            font-size: 12px;
+            color: var(--text-muted);
+        }
+
+        /* Action Buttons */
+        .action-btn {
+            width: 100%;
+            padding: 8px;
+            margin-top: 8px;
+            background: var(--bg-input);
+            border: 1px solid var(--border);
+            color: var(--text-main);
+            border-radius: var(--radius);
+            font-size: 12px;
+            cursor: pointer;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            gap: 6px;
+        }
+        .action-btn:hover { border-color: var(--text-muted); }
+        .btn-green { background: rgba(16, 185, 129, 0.1); border-color: rgba(16, 185, 129, 0.2); color: var(--success); }
+        .btn-green:hover { background: rgba(16, 185, 129, 0.2); }
+
+        input[type="file"] { display: none; }
+
+    </style>
+</head>
+<body>
+
+    <!-- TOP BAR -->
+    <header id="topbar">
+        <div class="logo">
+            <div class="logo-mark"></div>
+            RAY<span>CAST</span>
+        </div>
+        
+        <!-- Workspace Switcher -->
+        <div class="top-center">
+            <button class="view-btn active" id="view-2d">2D MAP</button>
+            <button class="view-btn" id="view-3d">3D PAINT</button>
+        </div>
+
+        <div class="top-actions">
+            <button class="btn-sm" id="btn-import-trigger"><i class="ph ph-image"></i> Import Texture</button>
+            <button class="btn-sm btn-primary" id="btn-download"><i class="ph ph-download-simple"></i> Export Maps</button>
+            <input type="file" id="file-import" accept="image/png, image/jpeg">
+        </div>
+    </header>
+
+    <!-- MAIN WORKSPACE -->
+    <div id="workspace">
+        
+        <!-- MAIN VIEWPORT (Flex Container) -->
+        <main id="viewport">
+            <!-- Content Injected via JS -->
+            <div id="viewport-info">
+                <span id="canvas-dims">64x64</span> • <span id="tool-status">PEN</span>
+            </div>
+        </main>
+
+        <!-- SIDEBAR -->
+        <aside id="sidebar">
+            
+            <!-- PREVIEW / SECONDARY VIEW -->
+            <div class="panel-section">
+                <div class="section-header">
+                    <span id="sidebar-header-text">PREVIEW</span>
+                    <span style="font-size:9px; opacity:0.6;">REFERENCE</span>
+                </div>
+                <div id="preview-container">
+                    <!-- Content Injected via JS -->
+                    <div id="preview-overlay-ui">
+                        <div id="preview-label">PREVIEW</div>
+                        <div id="preview-tools">
+                            <button class="btn-sm" id="btn-load-model" style="font-size:10px; padding:2px 6px;">
+                                <i class="ph ph-cube"></i> Load Mesh
+                            </button>
+                            <input type="file" id="model-import" accept=".obj,.fbx">
+                        </div>
+                    </div>
+                </div>
+                <div style="margin-top:8px; font-size:10px; color:var(--text-muted);" id="view-hint">
+                    * 3D Mode: Paint directly on model
+                </div>
+            </div>
+
+            <!-- CHANNELS -->
+            <div class="panel-section">
+                <div class="section-header">ACTIVE CHANNEL</div>
+                <div class="channel-tabs">
+                    <div class="channel-tab active" data-channel="albedo">ALBEDO</div>
+                    <div class="channel-tab" data-channel="rough">ROUGH</div>
+                    <div class="channel-tab" data-channel="emit">EMIT</div>
+                </div>
+                
+                <div class="control-row">
+                    <span class="control-label">Roughness</span>
+                    <input type="range" id="global-roughness" min="0" max="1" step="0.1" value="0.5">
+                    <span class="control-val" id="rough-val-display">0.5</span>
+                </div>
+            </div>
+
+            <!-- TOOLS -->
+            <div class="panel-section">
+                <div class="section-header">TOOLS</div>
+                <div class="tool-grid">
+                    <button class="tool-btn active" id="tool-pen" title="Pen (P)"><i class="ph ph-pencil-simple"></i></button>
+                    <button class="tool-btn" id="tool-line" title="Line (L)"><i class="ph ph-line-segment"></i></button>
+                    <button class="tool-btn" id="tool-fill" title="Fill (F)"><i class="ph ph-paint-bucket"></i></button>
+                    <button class="tool-btn" id="tool-dither" title="Dither (D)"><i class="ph ph-squares-four"></i></button>
+                    <button class="tool-btn" id="tool-eraser" title="Eraser (E)"><i class="ph ph-eraser"></i></button>
+                    <button class="tool-btn" id="tool-clear" title="Clear All"><i class="ph ph-trash"></i></button>
+                </div>
+            </div>
+
+            <!-- BRUSH SETTINGS -->
+            <div class="panel-section">
+                <div class="section-header">BRUSH SETTINGS</div>
+                
+                <div class="control-row">
+                    <span class="control-label">Size</span>
+                    <input type="range" id="brush-size" min="1" max="16" step="1" value="1">
+                    <span class="control-val" id="brush-size-val">1px</span>
+                </div>
+
+                <div class="color-wrapper" id="color-wrapper">
+                    <input type="color" id="color-picker" value="#3B82F6">
+                    <span class="hex-code" id="hex-display">#3B82F6</span>
+                </div>
+            </div>
+
+            <!-- GENERATION -->
+            <div class="panel-section">
+                <div class="section-header">SMART GENERATION</div>
+                
+                <div class="control-row">
+                    <span class="control-label">Intensity</span>
+                    <input type="range" id="normal-intensity" min="0.1" max="5.0" step="0.1" value="1.0">
+                    <span class="control-val" id="normal-val">1.0</span>
+                </div>
+                
+                <button class="action-btn btn-green" id="btn-gen-normal">
+                    <i class="ph ph-magic-wand"></i> Generate Normal Map
+                </button>
+            </div>
+
+        </aside>
+    </div>
+
+    <!-- Hidden Sources -->
+    <canvas id="paintCanvas" class="pixel-canvas" style="display:none;"></canvas>
+
+<script>
+/**
+ * RAYCAST | PRO WORKSTATION
+ * ----------------------------
+ * Unified 2D/3D Workflow
+ */
+
+// --- STATE MANAGEMENT ---
+const AppState = {
+    viewMode: '2d', // '2d' or '3d'
+    width: 64,
+    height: 64,
+    
+    tool: 'pen',
+    brushSize: 1,
+    color: '#3B82F6',
+    
+    isDrawing: false,
+    lastX: 0, lastY: 0,
+    lineStartX: 0, lineStartY: 0,
+    
+    activeChannel: 'albedo',
+    roughnessVal: 0.5,
+    
+    bufferAlbedo: null, bufferRough: null, bufferEmit: null, bufferNormal: null,
+    ctxAlbedo: null, ctxRough: null, ctxEmit: null, ctxNormal: null
+};
+
+// --- INIT ---
+window.onload = function() {
+    initBuffers(64, 64);
+    
+    // Create DOM Elements independently first
+    initCanvasDOM();
+    initThreeJS(); // Creates renderer.domElement
+    
+    initUI();
+    
+    // Default View
+    switchWorkspace('2d');
+    
+    animate();
+    
+    // Auto-fit observers
+    const resizeObserver = new ResizeObserver(handleResize);
+    resizeObserver.observe(document.getElementById('viewport'));
+    resizeObserver.observe(document.getElementById('preview-container'));
+};
+
+// --- WORKSPACE LOGIC ---
+
+function switchWorkspace(mode) {
+    AppState.viewMode = mode;
+    
+    const viewport = document.getElementById('viewport');
+    const preview = document.getElementById('preview-container');
+    const canvas2D = document.getElementById('paintCanvas');
+    const canvas3D = renderer.domElement;
+    
+    // DOM Swapping
+    if (mode === '2d') {
+        // Main: 2D Canvas | Side: 3D Model
+        canvas2D.style.display = 'block';
+        viewport.insertBefore(canvas2D, viewport.firstChild);
+        preview.appendChild(canvas3D);
+        
+        document.getElementById('view-2d').classList.add('active');
+        document.getElementById('view-3d').classList.remove('active');
+        
+        document.getElementById('sidebar-header-text').innerText = "3D PREVIEW";
+        document.getElementById('preview-label').innerText = "PBR RENDER";
+        document.getElementById('view-hint').innerText = "* Shift+Click to paint on model";
+        
+        controls.enabled = true; // Enable orbit in sidebar
+        
+    } else {
+        // Main: 3D Model | Side: 2D Canvas
+        viewport.insertBefore(canvas3D, viewport.firstChild);
+        canvas2D.style.display = 'block';
+        preview.appendChild(canvas2D);
+        
+        document.getElementById('view-3d').classList.add('active');
+        document.getElementById('view-2d').classList.remove('active');
+        
+        document.getElementById('sidebar-header-text').innerText = "TEXTURE MAP";
+        document.getElementById('preview-label').innerText = "2D UV MAP";
+        document.getElementById('view-hint').innerText = "* Rotate: LMB | Paint: LMB directly";
+        
+        // In full 3D paint mode, we want easy painting without shift
+        // Logic handled in events
+    }
+    
+    // Force layout update next frame
+    requestAnimationFrame(handleResize);
+}
+
+function handleResize() {
+    // Handle 2D Canvas Sizing
+    const canvas2D = document.getElementById('paintCanvas');
+    const parent2D = canvas2D.parentElement;
+    
+    if (parent2D) {
+        if (AppState.viewMode === '2d' && parent2D.id === 'viewport') {
+            // Main Viewport Fit
+            const availableH = parent2D.clientHeight - 40;
+            const availableW = parent2D.clientWidth - 40;
+            const scaleH = Math.floor(availableH / AppState.height);
+            const scaleW = Math.floor(availableW / AppState.width);
+            let fitScale = Math.min(scaleH, scaleW);
+            if (fitScale < 1) fitScale = 1;
+            canvas2D.style.width = `${AppState.width * fitScale}px`;
+            canvas2D.style.height = `${AppState.height * fitScale}px`;
+        } else {
+            // Sidebar Fit (CSS handles object-fit mostly, but explicit dims help)
+            canvas2D.style.width = '100%';
+            canvas2D.style.height = '100%';
+        }
+    }
+    
+    // Handle 3D Canvas Sizing
+    const canvas3D = renderer.domElement;
+    const parent3D = canvas3D.parentElement;
+    if (parent3D) {
+        const w = parent3D.clientWidth;
+        const h = parent3D.clientHeight;
+        if (w > 0 && h > 0) {
+            renderer.setSize(w, h);
+            camera.aspect = w / h;
+            camera.updateProjectionMatrix();
+        }
+    }
+}
+
+// --- CORE GRAPHICS ---
+function initBuffers(w, h) {
+    AppState.width = w;
+    AppState.height = h;
+
+    const createBuffer = () => {
+        const c = document.createElement('canvas');
+        c.width = w; c.height = h;
+        return c;
+    };
+
+    AppState.bufferAlbedo = createBuffer();
+    AppState.bufferRough = createBuffer();
+    AppState.bufferEmit = createBuffer();
+    AppState.bufferNormal = createBuffer();
+
+    AppState.ctxAlbedo = AppState.bufferAlbedo.getContext('2d');
+    AppState.ctxRough = AppState.bufferRough.getContext('2d');
+    AppState.ctxEmit = AppState.bufferEmit.getContext('2d');
+    AppState.ctxNormal = AppState.bufferNormal.getContext('2d');
+
+    // Defaults
+    fillBuffer(AppState.ctxAlbedo, '#1e1e1e');
+    fillBuffer(AppState.ctxRough, '#808080');
+    fillBuffer(AppState.ctxEmit, '#000000');
+    fillBuffer(AppState.ctxNormal, '#8080ff');
+
+    document.getElementById('canvas-dims').innerText = `${w}x${h}`;
+}
+
+function fillBuffer(ctx, color) {
+    ctx.fillStyle = color;
+    ctx.fillRect(0, 0, AppState.width, AppState.height);
+}
+
+function initCanvasDOM() {
+    // We maintain a single persistent 2D canvas reference
+    const canvas = document.getElementById('paintCanvas');
+    canvas.width = AppState.width;
+    canvas.height = AppState.height;
+    
+    // Attach listeners once
+    canvas.addEventListener('mousedown', startPaint);
+    window.addEventListener('mousemove', paint);
+    window.addEventListener('mouseup', endPaint);
+    
+    updateDisplayCanvas();
+}
+
+// --- PAINT LOGIC (2D) ---
+function getActiveCtx() {
+    switch(AppState.activeChannel) {
+        case 'rough': return AppState.ctxRough;
+        case 'emit': return AppState.ctxEmit;
+        default: return AppState.ctxAlbedo;
+    }
+}
+
+function updateDisplayCanvas() {
+    const canvas = document.getElementById('paintCanvas');
+    const ctx = canvas.getContext('2d');
+    ctx.clearRect(0,0,canvas.width, canvas.height);
+    ctx.drawImage(getActiveCtx().canvas, 0, 0);
+    updateTextures();
+}
+
+function getCoords(e) {
+    const canvas = document.getElementById('paintCanvas');
+    const rect = canvas.getBoundingClientRect();
+    
+    // Handle scaling differences between Main and Sidebar
+    const scaleX = canvas.width / rect.width;
+    const scaleY = canvas.height / rect.height;
+    
+    return {
+        x: Math.floor((e.clientX - rect.left) * scaleX),
+        y: Math.floor((e.clientY - rect.top) * scaleY)
+    };
+}
+
+function startPaint(e) {
+    if(e.button !== 0) return;
+    
+    // If we are in 3D mode, painting on the 2D sidebar preview might be tricky/small
+    // but we allow it.
+    
+    AppState.isDrawing = true;
+    const coords = getCoords(e);
+    
+    if (AppState.tool === 'line') {
+        AppState.lineStartX = coords.x;
+        AppState.lineStartY = coords.y;
+    } else {
+        AppState.lastX = coords.x;
+        AppState.lastY = coords.y;
+        drawBrush(coords.x, coords.y, getActiveCtx());
+        updateDisplayCanvas();
+    }
+}
+
+function paint(e) {
+    if (!AppState.isDrawing) return;
+    // Ensure we are targeting the canvas
+    const canvas = document.getElementById('paintCanvas');
+    // Basic check if mouse is over canvas is implicitly handled by getCoords rect math mostly, 
+    // but better to just clamp or check target.
+    // For now we assume standard global mouse move logic.
+    
+    const coords = getCoords(e);
+
+    if (AppState.tool === 'line') {
+        updateDisplayCanvas(); 
+        const displayCtx = document.getElementById('paintCanvas').getContext('2d');
+        plotLine(AppState.lineStartX, AppState.lineStartY, coords.x, coords.y, displayCtx);
+    } else {
+        plotLine(AppState.lastX, AppState.lastY, coords.x, coords.y, getActiveCtx());
+        AppState.lastX = coords.x;
+        AppState.lastY = coords.y;
+        updateDisplayCanvas();
+    }
+}
+
+function endPaint(e) {
+    if (!AppState.isDrawing) return;
+    if (AppState.tool === 'line') {
+        const coords = getCoords(e);
+        plotLine(AppState.lineStartX, AppState.lineStartY, coords.x, coords.y, getActiveCtx());
+        updateDisplayCanvas();
+    }
+    AppState.isDrawing = false;
+}
+
+// Algorithms
+function plotLine(x0, y0, x1, y1, ctx) {
+    const dx = Math.abs(x1 - x0);
+    const dy = -Math.abs(y1 - y0);
+    const sx = x0 < x1 ? 1 : -1;
+    const sy = y0 < y1 ? 1 : -1;
+    let err = dx + dy;
+
+    while (true) {
+        drawBrush(x0, y0, ctx);
+        if (x0 === x1 && y0 === y1) break;
+        const e2 = 2 * err;
+        if (e2 >= dy) { err += dy; x0 += sx; }
+        if (e2 <= dx) { err += dx; y0 += sy; }
+    }
+}
+
+function drawBrush(cx, cy, ctx) {
+    const size = parseInt(AppState.brushSize);
+    
+    if (AppState.tool === 'eraser') {
+        if (AppState.activeChannel === 'albedo') ctx.fillStyle = '#1e1e1e';
+        else if (AppState.activeChannel === 'rough') ctx.fillStyle = '#808080';
+        else ctx.fillStyle = '#000000';
+    } 
+    else if (AppState.activeChannel === 'rough') {
+        const val = Math.floor(AppState.roughnessVal * 255);
+        ctx.fillStyle = `rgb(${val},${val},${val})`;
+    } else {
+        ctx.fillStyle = AppState.color;
+    }
+
+    if (AppState.tool === 'fill') {
+        ctx.fillRect(0, 0, AppState.width, AppState.height);
+        return;
+    }
+
+    const offset = Math.floor(size / 2);
+    const isDithered = (x, y) => {
+        if (AppState.tool !== 'dither') return true;
+        return (x + y) % 2 === 0;
+    };
+
+    if (size === 1) {
+        if (isDithered(cx, cy)) ctx.fillRect(cx, cy, 1, 1);
+    } else {
+        for (let dy = -offset; dy < offset + (size%2); dy++) {
+            for (let dx = -offset; dx < offset + (size%2); dx++) {
+                if (isDithered(cx + dx, cy + dy)) ctx.fillRect(cx + dx, cy + dy, 1, 1);
+            }
+        }
+    }
+}
+
+// --- NORMAL GENERATION ---
+function generateNormalMap() {
+    const w = AppState.width;
+    const h = AppState.height;
+    const albedo = AppState.ctxAlbedo.getImageData(0,0,w,h);
+    const normal = AppState.ctxNormal.createImageData(w,h);
+    const strength = parseFloat(document.getElementById('normal-intensity').value);
+
+    const getLum = (x, y) => {
+        x = Math.max(0, Math.min(w-1, x));
+        y = Math.max(0, Math.min(h-1, y));
+        const i = (y * w + x) * 4;
+        return (0.299*albedo.data[i] + 0.587*albedo.data[i+1] + 0.114*albedo.data[i+2]) / 255.0;
+    };
+
+    for(let y=0; y<h; y++) {
+        for(let x=0; x<w; x++) {
+            const tl = getLum(x-1, y-1); const t = getLum(x, y-1); const tr = getLum(x+1, y-1);
+            const l = getLum(x-1, y);    const r = getLum(x+1, y);
+            const bl = getLum(x-1, y+1); const b = getLum(x, y+1); const br = getLum(x+1, y+1);
+            
+            const dX = (tr + 2*r + br) - (tl + 2*l + bl);
+            const dY = (bl + 2*b + br) - (tl + 2*t + tr);
+            const dZ = 1.0 / strength;
+            
+            const v = new THREE.Vector3(-dX, -dY, dZ).normalize();
+            const i = (y * w + x) * 4;
+            normal.data[i] = (v.x * 0.5 + 0.5) * 255;
+            normal.data[i+1] = (v.y * 0.5 + 0.5) * 255;
+            normal.data[i+2] = v.z * 255;
+            normal.data[i+3] = 255;
+        }
+    }
+    AppState.ctxNormal.putImageData(normal, 0, 0);
+    updateTextures();
+}
+
+// --- IO ---
+function handleImport(e) {
+    const file = e.target.files[0];
+    if(!file) return;
+    const reader = new FileReader();
+    reader.onload = (ev) => {
+        const img = new Image();
+        img.onload = () => {
+            initBuffers(img.width, img.height);
+            // Don't recreate DOM, just resize
+            const canvas = document.getElementById('paintCanvas');
+            canvas.width = img.width; canvas.height = img.height;
+            
+            getActiveCtx().drawImage(img, 0, 0);
+            updateDisplayCanvas();
+            rebuildTextures();
+            handleResize();
+        };
+        img.src = ev.target.result;
+    };
+    reader.readAsDataURL(file);
+    e.target.value = '';
+}
+
+function handleModelImport(e) {
+    const file = e.target.files[0];
+    if (!file) return;
+
+    const url = URL.createObjectURL(file);
+    const ext = file.name.split('.').pop().toLowerCase();
+    
+    if(mesh) { scene.remove(mesh); mesh = null; }
+
+    const onLoad = (object) => {
+        let foundMesh = null;
+        object.traverse((child) => {
+            if (child.isMesh && !foundMesh) foundMesh = child;
+        });
+
+        if (foundMesh) {
+            mesh = foundMesh;
+            mesh.geometry.computeBoundingBox();
+            mesh.geometry.center();
+            
+            const size = new THREE.Vector3();
+            mesh.geometry.boundingBox.getSize(size);
+            const maxDim = Math.max(size.x, size.y, size.z);
+            const scale = 1.5 / maxDim;
+            mesh.scale.set(scale, scale, scale);
+
+            mesh.material = material;
+            scene.add(mesh);
+        } else {
+            alert("No mesh found in file.");
+        }
+    };
+
+    if (ext === 'obj') new THREE.OBJLoader().load(url, onLoad);
+    else if (ext === 'fbx') new THREE.FBXLoader().load(url, onLoad);
+    else alert("Unsupported format. Use .obj or .fbx");
+    e.target.value = '';
+}
+
+// --- THREE.JS ---
+let scene, camera, renderer, mesh, material, controls, raycaster;
+let texAlbedo, texRough, texEmit, texNormal;
+
+function initThreeJS() {
+    // Create standalone renderer first
+    renderer = new THREE.WebGLRenderer({ antialias: true });
+    renderer.outputEncoding = THREE.sRGBEncoding;
+    // Size will be set by handleResize logic
+
+    scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x000000);
+
+    // Initial dummy aspect, updated on resize
+    camera = new THREE.PerspectiveCamera(50, 1, 0.1, 100);
+    camera.position.z = 2.5;
+    
+    controls = new THREE.OrbitControls(camera, renderer.domElement);
+    controls.enableDamping = true;
+    
+    raycaster = new THREE.Raycaster();
+
+    // Lighting
+    const amb = new THREE.AmbientLight(0xffffff, 0.5);
+    scene.add(amb);
+    const dir = new THREE.DirectionalLight(0xffffff, 1.5);
+    dir.position.set(2, 2, 2);
+    scene.add(dir);
+    const blue = new THREE.PointLight(0x3B82F6, 1, 10);
+    blue.position.set(-2, -1, 2);
+    scene.add(blue);
+
+    rebuildTextures();
+
+    const geo = new THREE.SphereGeometry(0.75, 64, 64);
+    mesh = new THREE.Mesh(geo, material);
+    scene.add(mesh);
+
+    // 3D Paint Events
+    const canvas = renderer.domElement;
+    canvas.addEventListener('mousedown', on3DMouseDown);
+    window.addEventListener('mousemove', on3DMouseMove);
+    window.addEventListener('mouseup', on3DMouseUp);
+    
+    window.addEventListener('keydown', (e) => {
+        if(e.key === 'Shift') controls.enabled = false;
+    });
+    window.addEventListener('keyup', (e) => {
+        if(e.key === 'Shift') controls.enabled = true;
+    });
+}
+
+// 3D Paint Logic
+let is3DPainting = false;
+
+function on3DMouseDown(e) {
+    // In 3D Mode, we allow painting without shift if it's the main workspace
+    // In 2D Mode (sidebar), we require Shift
+    const allowPaint = (AppState.viewMode === '3d') || e.shiftKey;
+    
+    if (allowPaint) {
+        controls.enabled = false;
+        is3DPainting = true;
+        paint3D(e);
+    }
+}
+
+function on3DMouseMove(e) {
+    if (!is3DPainting) return;
+    paint3D(e);
+}
+
+function on3DMouseUp() {
+    is3DPainting = false;
+    controls.enabled = true;
+}
+
+function paint3D(e) {
+    if (!mesh) return;
+
+    // We need to know where the renderer is mounted to calc rect
+    const canvas = renderer.domElement;
+    const rect = canvas.getBoundingClientRect();
+    
+    const mouse = new THREE.Vector2();
+    mouse.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+    mouse.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+
+    raycaster.setFromCamera(mouse, camera);
+    const intersects = raycaster.intersectObject(mesh);
+
+    if (intersects.length > 0) {
+        const uv = intersects[0].uv;
+        if (uv) {
+            const x = Math.floor(uv.x * AppState.width);
+            const y = Math.floor((1 - uv.y) * AppState.height);
+            
+            drawBrush(x, y, getActiveCtx());
+            updateDisplayCanvas();
+            updateTextures();
+        }
+    }
+}
+
+function rebuildTextures() {
+    if(texAlbedo) texAlbedo.dispose();
+    if(texRough) texRough.dispose();
+    if(texEmit) texEmit.dispose();
+    if(texNormal) texNormal.dispose();
+
+    texAlbedo = new THREE.CanvasTexture(AppState.bufferAlbedo);
+    texRough = new THREE.CanvasTexture(AppState.bufferRough);
+    texEmit = new THREE.CanvasTexture(AppState.bufferEmit);
+    texNormal = new THREE.CanvasTexture(AppState.bufferNormal);
+
+    [texAlbedo, texRough, texEmit, texNormal].forEach(t => {
+        t.magFilter = THREE.NearestFilter;
+        t.minFilter = THREE.NearestFilter;
+        t.needsUpdate = true;
+    });
+
+    if(!material) {
+        material = new THREE.MeshStandardMaterial({ metalness: 0.1 });
+    }
+    material.map = texAlbedo;
+    material.roughnessMap = texRough;
+    material.emissiveMap = texEmit;
+    material.normalMap = texNormal;
+    material.needsUpdate = true;
+}
+
+function updateTextures() {
+    if(texAlbedo) texAlbedo.needsUpdate = true;
+    if(texRough) texRough.needsUpdate = true;
+    if(texEmit) texEmit.needsUpdate = true;
+    if(texNormal) texNormal.needsUpdate = true;
+}
+
+function animate() {
+    requestAnimationFrame(animate);
+    controls.update();
+    renderer.render(scene, camera);
+}
+
+// --- UI BINDINGS ---
+function initUI() {
+    // Workspace Switcher
+    document.getElementById('view-2d').addEventListener('click', () => switchWorkspace('2d'));
+    document.getElementById('view-3d').addEventListener('click', () => switchWorkspace('3d'));
+
+    // Tools
+    const tools = ['pen', 'line', 'fill', 'dither', 'eraser'];
+    tools.forEach(t => {
+        document.getElementById(`tool-${t}`).addEventListener('click', (e) => {
+            document.querySelectorAll('.tool-btn').forEach(b => b.classList.remove('active'));
+            e.currentTarget.classList.add('active');
+            AppState.tool = t;
+            document.getElementById('tool-status').innerText = t.toUpperCase();
+        });
+    });
+
+    document.getElementById('tool-clear').addEventListener('click', () => {
+        fillBuffer(getActiveCtx(), AppState.activeChannel === 'albedo' ? '#1e1e1e' : '#000000');
+        updateDisplayCanvas();
+    });
+
+    // Channels
+    const channels = document.querySelectorAll('.channel-tab');
+    channels.forEach(btn => {
+        btn.addEventListener('click', (e) => {
+            channels.forEach(b => b.classList.remove('active'));
+            e.currentTarget.classList.add('active');
+            AppState.activeChannel = e.currentTarget.dataset.channel;
+            updateDisplayCanvas();
+        });
+    });
+
+    // Color
+    const picker = document.getElementById('color-picker');
+    picker.addEventListener('input', (e) => {
+        AppState.color = e.target.value;
+        document.getElementById('hex-display').innerText = e.target.value;
+    });
+
+    // Inputs
+    const linkInput = (id, stateKey, displayId) => {
+        document.getElementById(id).addEventListener('input', (e) => {
+            AppState[stateKey] = parseFloat(e.target.value);
+            if(displayId) {
+                const suffix = id.includes('size') ? 'px' : '';
+                document.getElementById(displayId).innerText = e.target.value + suffix;
+            }
+        });
+    };
+    linkInput('brush-size', 'brushSize', 'brush-size-val');
+    linkInput('global-roughness', 'roughnessVal', 'rough-val-display');
+    
+    document.getElementById('normal-intensity').addEventListener('input', (e) => {
+        document.getElementById('normal-val').innerText = e.target.value;
+    });
+
+    // Actions
+    document.getElementById('btn-gen-normal').addEventListener('click', generateNormalMap);
+    
+    document.getElementById('btn-import-trigger').addEventListener('click', () => {
+        document.getElementById('file-import').click();
+    });
+    document.getElementById('file-import').addEventListener('change', handleImport);
+
+    document.getElementById('btn-download').addEventListener('click', () => {
+        const link = document.createElement('a');
+        link.download = `SmartPaint_${AppState.width}x${AppState.height}.png`;
+        link.href = AppState.bufferAlbedo.toDataURL();
+        link.click();
+    });
+    
+    // Model Import
+    document.getElementById('btn-load-model').addEventListener('click', () => {
+        document.getElementById('model-import').click();
+    });
+    document.getElementById('model-import').addEventListener('change', handleModelImport);
+}
+</script>
+</body>
+</html>
